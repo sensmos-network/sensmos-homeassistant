@@ -42,6 +42,7 @@ GET_MIN_INTERVAL = 120       # min 2 min
 
 # entry.options
 OPT_FEEDS = "feeds"              # [{node_entity, ha_entity, unit}]   (tryb node)
+CONF_WEBHOOK_ID = "webhook_id"  # losowe id webhooka zdarzeń noda (tryb node)
 OPT_WEBHOOK = "webhook_enabled"  # bool                              (tryb node)
 OPT_MAPPINGS = "mappings"        # [{ha_entity, entity}]             (tryb data)
 OPT_PUSH_INTERVAL = "push_interval"  # sekundy                       (tryb data)

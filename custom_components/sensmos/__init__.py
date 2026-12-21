@@ -8,7 +8,12 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady, HomeAssistantError
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryNotReady,
+    HomeAssistantError,
+    ServiceValidationError,
+)
 from homeassistant.helpers import config_validation as cv, device_registry as dr, translation
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -269,7 +274,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     feeder.start()
 
     if entry.options.get(OPT_WEBHOOK, True):
-        await async_setup_node_webhook(hass, api, device_id)
+        await async_setup_node_webhook(hass, entry, api, device_id)
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
         "api": api,
@@ -334,9 +339,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     if data:
         data["feeder"].stop()
-        await async_remove_node_webhook(
-            hass, None, data["device_id"], clear_node=False
-        )
+        await async_remove_node_webhook(hass, entry, None, clear_node=False)
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if ok:
         hass.data[DOMAIN].pop(entry.entry_id, None)
@@ -358,30 +361,36 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
 
 
 def _entry_data_for_call(hass: HomeAssistant, call: ServiceCall) -> dict:
-    """Znajdź dane wpisu po device_id z rejestru HA (albo jedyny wpis)."""
-    entries = hass.data.get(DOMAIN, {})
+    """Znajdź wpis NODA po device_id z rejestru HA (albo jedyny wpis noda).
+
+    Tylko wpisy trybu node mają API noda; wpisy konta (cloud) i danych (data) są pomijane.
+    """
+    entries = [
+        d for d in hass.data.get(DOMAIN, {}).values()
+        if isinstance(d, dict) and d.get("mode") is None and "api" in d
+    ]
     if not entries:
-        raise ValueError("Brak skonfigurowanych nodów Sensmos")
+        raise ServiceValidationError("No Sensmos node is configured")
 
     ha_device_id = call.data.get("device_id")
     if not ha_device_id:
         if len(entries) == 1:
-            return next(iter(entries.values()))
-        raise ValueError("Wiele nodów — wskaż device_id")
+            return entries[0]
+        raise ServiceValidationError("Several Sensmos nodes are configured, choose device_id")
 
     dev_reg = dr.async_get(hass)
     device = dev_reg.async_get(ha_device_id)
     if device:
         for ident in device.identifiers:
             if ident[0] == DOMAIN:
-                for data in entries.values():
+                for data in entries:
                     if data.get("device_id") == ident[1]:
                         return data
     # fallback: potraktuj jako device_id Sensmos
-    for data in entries.values():
+    for data in entries:
         if data.get("device_id", "").startswith(ha_device_id):
             return data
-    raise ValueError(f"Nie znaleziono noda: {ha_device_id}")
+    raise ServiceValidationError(f"Sensmos node not found: {ha_device_id}")
 
 
 def _register_services(hass: HomeAssistant) -> None:
@@ -392,8 +401,8 @@ def _register_services(hass: HomeAssistant) -> None:
         entity_id: str = call.data["entity_id"]
         # ta sama bramka co w feederze/config_flow: telemetria noda jest tylko do odczytu
         if telemetry_key(entity_id):
-            raise ValueError(
-                f"{entity_id}: telemetria noda (tylko do odczytu) — node liczy ją sam"
+            raise ServiceValidationError(
+                f"{entity_id}: node telemetry is read-only, the node computes it itself"
             )
         data = _entry_data_for_call(hass, call)
         api: SensmosApi = data["api"]
@@ -408,7 +417,7 @@ def _register_services(hass: HomeAssistant) -> None:
     async def handle_lora_send(call: ServiceCall) -> None:
         data = _entry_data_for_call(hass, call)
         if not data.get("lora"):
-            raise ValueError("Ten node nie ma radia LoRa")
+            raise ServiceValidationError("This node has no LoRa radio")
         api: SensmosApi = data["api"]
         await api.lora_send(
             call.data["dst"].lower(),

@@ -314,10 +314,46 @@ class SensmosConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_create_entry(title=f"Sensmos {owner[:6]}…{owner[-4:]}", data=data)
 
     async def async_step_reauth(self, entry_data) -> Any:
-        # Ponowne parowanie tylko dla konta; node (PIN) nie ma tej ścieżki.
-        if entry_data.get(CONF_MODE) != MODE_CLOUD:
-            return self.async_abort(reason="reauth_unsupported")
-        return await self.async_step_reauth_confirm()
+        # Konto: ponowne parowanie kodem z apki. Node: nowy PIN. Tryb data nie ma uwierzytelnienia.
+        if entry_data.get(CONF_MODE) == MODE_CLOUD:
+            return await self.async_step_reauth_confirm()
+        if entry_data.get(CONF_MODE, MODE_NODE) == MODE_NODE and entry_data.get(CONF_HOST):
+            return await self.async_step_reauth_pin()
+        return self.async_abort(reason="reauth_unsupported")
+
+    async def async_step_reauth_pin(self, user_input=None) -> Any:
+        """PIN noda zmieniony: zapytaj o nowy, sprawdź na nodzie, zapisz i przeładuj wpis."""
+        entry = self._get_reauth_entry()
+        host = entry.data[CONF_HOST]
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            pin = user_input[CONF_PIN].strip()
+            api = SensmosApi(async_get_clientsession(self.hass), host, pin)
+            try:
+                cfg = await api.config()
+            except SensmosAuthError:
+                errors["base"] = "invalid_pin"
+            except SensmosApiError:
+                errors["base"] = "cannot_connect"
+            else:
+                device_id = str(cfg.get("device_id") or "")
+                if entry.unique_id and device_id != entry.unique_id:
+                    return self.async_abort(reason="wrong_node")
+                return self.async_update_reload_and_abort(
+                    entry, data_updates={CONF_PIN: pin}
+                )
+        return self.async_show_form(
+            step_id="reauth_pin",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_PIN): selector.TextSelector(
+                        selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+                    ),
+                }
+            ),
+            description_placeholders={"host": host, "name": entry.title},
+            errors=errors,
+        )
 
     async def async_step_reauth_confirm(self, user_input=None) -> Any:
         if user_input is not None:

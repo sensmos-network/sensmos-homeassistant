@@ -1,6 +1,8 @@
 """Sensmos — zdarzenia noda jako eventy HA.
 
-Rejestruje webhook HA i ustawia go jako integration_url noda.
+Rejestruje webhook HA i ustawia go jako integration_url noda. Id webhooka jest losowe
+(webhook.async_generate_id), trzymane w danych wpisu i przyjmowane tylko z sieci lokalnej:
+device_id noda jest publiczny (mapa, /info, zeroconf), więc nie może być podstawą adresu.
 Node POST-uje {device_id, action, uptime_s, data} przy zdarzeniach:
 message_received, batch_sent, sub_received, ws_connected.
 
@@ -14,29 +16,39 @@ import logging
 
 from aiohttp.web import Request, Response
 from homeassistant.components import webhook
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 
 from .api import SensmosApi, SensmosApiError
-from .const import DOMAIN, EVENT_MESSAGE, EVENT_NODE
+from .const import CONF_WEBHOOK_ID, DOMAIN, EVENT_MESSAGE, EVENT_NODE
 
 _LOGGER = logging.getLogger(__name__)
 
 
-def _webhook_id(device_id: str) -> str:
-    return f"{DOMAIN}_{device_id[:16]}"
+def _entry_webhook_id(hass: HomeAssistant, entry: ConfigEntry) -> str:
+    """Losowe id webhooka z danych wpisu; brak (wpis sprzed 0.13.1) = nowe id zapisane we wpisie."""
+    wh_id = entry.data.get(CONF_WEBHOOK_ID)
+    if not wh_id:
+        wh_id = webhook.async_generate_id()
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_WEBHOOK_ID: wh_id}
+        )
+    return wh_id
 
 
 async def async_setup_node_webhook(
-    hass: HomeAssistant, api: SensmosApi, device_id: str
+    hass: HomeAssistant, entry: ConfigEntry, api: SensmosApi, device_id: str
 ) -> str | None:
     """Zarejestruj webhook + wpisz URL do noda. Zwraca webhook_id albo None."""
-    wh_id = _webhook_id(device_id)
+    wh_id = _entry_webhook_id(hass, entry)
 
     async def handle(hass: HomeAssistant, webhook_id: str, request: Request) -> Response:
         try:
             payload = await request.json()
         except ValueError:
+            return Response(status=400)
+        if not isinstance(payload, dict):
             return Response(status=400)
         action = payload.get("action", "")
         data = payload.get("data")
@@ -52,7 +64,9 @@ async def async_setup_node_webhook(
         return Response(status=200)
 
     try:
-        webhook.async_register(hass, DOMAIN, f"Sensmos {device_id[:8]}", wh_id, handle)
+        webhook.async_register(
+            hass, DOMAIN, f"Sensmos {device_id[:8]}", wh_id, handle, local_only=True
+        )
     except ValueError:
         pass  # już zarejestrowany (reload)
 
@@ -72,10 +86,12 @@ async def async_setup_node_webhook(
 
 
 async def async_remove_node_webhook(
-    hass: HomeAssistant, api: SensmosApi | None, device_id: str, clear_node: bool
+    hass: HomeAssistant, entry: ConfigEntry, api: SensmosApi | None, clear_node: bool
 ) -> None:
     """Wyrejestruj webhook; opcjonalnie wyczyść integration_url na nodzie."""
-    webhook.async_unregister(hass, _webhook_id(device_id))
+    wh_id = entry.data.get(CONF_WEBHOOK_ID)
+    if wh_id:
+        webhook.async_unregister(hass, wh_id)
     if clear_node and api is not None:
         try:
             await api.set_integration_url("")

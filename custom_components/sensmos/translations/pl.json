@@ -40,6 +40,11 @@
         "title": "Sparuj Home Assistant ponownie",
         "description": "Dostęp do konta Sensmos został odwołany albo wygasł. Sparuj ponownie nowym kodem z aplikacji."
       },
+      "reauth_pin": {
+        "title": "Podaj nowy PIN noda",
+        "description": "Home Assistant nie może już zalogować się do {name} ({host}): PIN noda się zmienił. Wpisz aktualny PIN; jest w aplikacji Sensmos na karcie noda.",
+        "data": { "pin": "PIN noda" }
+      },
       "zeroconf_confirm": {
         "title": "Znaleziono node Sensmos",
         "description": "Home Assistant znalazł w Twojej sieci node Sensmos ({host}, ID {id8}…). Wpisz jego PIN, żeby go dodać — PIN widać w aplikacji Sensmos na karcie noda.",
@@ -64,6 +69,7 @@
       "already_in_progress": "Konfiguracja tego noda albo konta już trwa.",
       "pair_timeout": "Minęły 3 minuty, a kodu nie wpisano w aplikacji. Spróbuj ponownie.",
       "wrong_account": "To inne konto niż sparowane wcześniej. Dodaj je jako nowy wpis.",
+      "wrong_node": "To inny node niż ten we wpisie. Dodaj go jako nowy wpis.",
       "reauth_successful": "Sparowano ponownie.",
       "reauth_unsupported": "Tego wpisu nie da się sparować ponownie — usuń go i dodaj od nowa.",
       "not_sensmos_device": "To urządzenie nie wygląda na node Sensmos.",
